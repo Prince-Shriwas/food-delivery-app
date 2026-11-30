@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Food Delivery App</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f5f5f5; margin: 0; }
+    header { background: #e23744; color: #fff; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; }
+    main { max-width: 800px; margin: 20px auto; padding: 0 12px; }
+    .box { background: #fff; padding: 16px; border-radius: 8px; margin-bottom: 16px; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee; }
+    button { background: #e23744; color: #fff; border: 0; padding: 7px 14px; border-radius: 5px; cursor: pointer; }
+    button.grey { background: #777; }
+    input { padding: 8px; margin: 4px 0; width: 100%; box-sizing: border-box; }
+    .hidden { display: none; }
+    #msg { color: #e23744; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <header>
+    <h2>Food Delivery App</h2>
+    <div><span id="userName"></span> <button class="grey" id="logoutBtn" onclick="logout()">Logout</button></div>
+  </header>
+
+  <main>
+    <p id="msg"></p>
+
+    <!-- Login / Register -->
+    <div class="box" id="authBox">
+      <h3>Login / Register</h3>
+      <input id="name" placeholder="Name (only for register)">
+      <input id="email" placeholder="Email">
+      <input id="password" type="password" placeholder="Password">
+      <button onclick="login()">Login</button>
+      <button class="grey" onclick="register()">Register</button>
+    </div>
+
+    <!-- App area (shown after login) -->
+    <div id="appBox" class="hidden">
+      <div class="box"><h3>Restaurants</h3><div id="restaurants"></div></div>
+      <div class="box hidden" id="menuBox"><h3 id="menuTitle">Menu</h3><div id="menu"></div></div>
+      <div class="box"><h3>My Cart</h3><div id="cart"></div></div>
+      <div class="box"><h3>My Orders</h3><div id="orders"></div></div>
+    </div>
+  </main>
+
+<script>
+const API = "/api";
+let token = localStorage.getItem("token");
+
+function show(text) { document.getElementById("msg").textContent = text; }
+
+// helper to call the backend
+async function api(path, method = "GET", body = null) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = "Bearer " + token;
+  const res = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : null });
+  const data = await res.json();
+  if (!res.ok) {
+    if (res.status === 401 && token) logout();
+    throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong");
+  }
+  return data;
+}
+
+async function register() {
+  try {
+    await api("/auth/register", "POST", {
+      name: document.getElementById("name").value,
+      email: document.getElementById("email").value,
+      password: document.getElementById("password").value,
+    });
+    show("Registered! Now click Login.");
+  } catch (e) { show(e.message); }
+}
+
+async function login() {
+  try {
+    const data = await api("/auth/login", "POST", {
+      email: document.getElementById("email").value,
+      password: document.getElementById("password").value,
+    });
+    token = data.access_token;
+    localStorage.setItem("token", token);
+    localStorage.setItem("name", data.name);
+    show("");
+    startApp();
+  } catch (e) { show(e.message); }
+}
+
+function logout() {
+  localStorage.clear();
+  token = null;
+  startApp();
+}
+
+function startApp() {
+  const loggedIn = !!token;
+  document.getElementById("authBox").classList.toggle("hidden", loggedIn);
+  document.getElementById("appBox").classList.toggle("hidden", !loggedIn);
+  document.getElementById("logoutBtn").classList.toggle("hidden", !loggedIn);
+  document.getElementById("userName").textContent = loggedIn ? "Hi, " + localStorage.getItem("name") : "";
+  if (loggedIn) { loadRestaurants(); loadCart(); loadOrders(); }
+}
+
+async function loadRestaurants() {
+  const list = await api("/restaurants/");
+  document.getElementById("restaurants").innerHTML = list.map(r =>
+    `<div class="row"><span><b>${r.name}</b> - ${r.address}</span>
+     <button onclick="loadMenu(${r.id}, '${r.name}')">View Menu</button></div>`).join("");
+}
+
+async function loadMenu(id, name) {
+  const foods = await api(`/restaurants/${id}/foods`);
+  document.getElementById("menuBox").classList.remove("hidden");
+  document.getElementById("menuTitle").textContent = name + " - Menu";
+  document.getElementById("menu").innerHTML = foods.map(f =>
+    `<div class="row"><span>${f.name} - ₹${f.price}</span>
+     <button onclick="addToCart(${f.id})">Add</button></div>`).join("");
+}
+
+async function addToCart(foodId) {
+  try { await api("/cart/", "POST", { food_id: foodId, quantity: 1 }); show(""); loadCart(); }
+  catch (e) { show(e.message); }
+}
+
+async function loadCart() {
+  const cart = await api("/cart/");
+  const box = document.getElementById("cart");
+  if (cart.items.length === 0) { box.innerHTML = "Cart is empty"; return; }
+  box.innerHTML = cart.items.map(i =>
+    `<div class="row"><span>${i.name} x ${i.quantity} = ₹${i.line_total}</span>
+     <button class="grey" onclick="removeItem(${i.id})">Remove</button></div>`).join("") +
+    `<h4>Total: ₹${cart.total}</h4>
+     <input id="address" placeholder="Delivery address">
+     <button onclick="placeOrder()">Place Order</button>`;
+}
+
+async function removeItem(id) { await api("/cart/" + id, "DELETE"); loadCart(); }
+
+async function placeOrder() {
+  try {
+    await api("/orders/", "POST", { address: document.getElementById("address").value });
+    show("Order placed!");
+    loadCart(); loadOrders();
+  } catch (e) { show(e.message); }
+}
+
+async function loadOrders() {
+  const orders = await api("/orders/");
+  document.getElementById("orders").innerHTML = orders.length === 0 ? "No orders yet" : orders.map(o =>
+    `<div class="row"><span>Order #${o.id}: ${o.items.map(i => i.food_name + " x" + i.quantity).join(", ")}
+     <br>Total ₹${o.total} | Status: ${o.status}</span></div>`).join("");
+}
+
+startApp();
+</script>
+</body>
+</html>
